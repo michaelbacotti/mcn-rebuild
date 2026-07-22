@@ -22,14 +22,14 @@ The following are deliberate, per the brief's phased plan:
 ## Local preview
 
 ```bash
-cd entities/mcn/website
+cd projects/mcn/website
 python3 -m http.server 8765
 # open http://localhost:8765/
 ```
 
 ## Deployment
 
-Deploy via Cloudflare Pages from the GitHub repository `michaelbacotti/mcn-rebuild`. The folder `entities/mcn/website/` is the authoritative source. Build command is empty (static). Output directory is `/`.
+Deploy via Cloudflare Pages from the GitHub repository `michaelbacotti/mcn-rebuild`. The folder `projects/mcn/website/` is the authoritative source. Build command is empty (static). Output directory is `/`.
 
 ## Domain
 
