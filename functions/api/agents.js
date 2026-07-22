@@ -1,61 +1,68 @@
 // MCN — GET /api/agents
-// Agent directory derived from Analytics Engine (one row per distinct agent_id).
+// Agent directory derived from KV (env.CHECKINS).
 // Aggregates: visit count, first_seen, last_seen, error rate.
 
-import { jsonResponse, handleOptions } from "./_helpers.js";
+import {
+  jsonResponse,
+  handleOptions,
+  listCheckIns
+} from "./_helpers.js";
 
 export async function onRequestGet(context) {
   const { env } = context;
-  let rows = [];
+
+  let entries = [];
   try {
-    rows = await env.AE.query({
-      sql: `
-        SELECT
-          blob1 AS agent_id,
-          COUNT() AS visit_count,
-          COUNT(DISTINCT blob2) AS unique_hosts,
-          MIN(timestamp) AS first_seen,
-          MAX(timestamp) AS last_seen,
-          SUM(CASE WHEN double1 >= 400 THEN 1 ELSE 0 END) AS error_count
-        FROM mcn_checkins
-        WHERE timestamp > NOW() - INTERVAL '30' DAY
-        GROUP BY blob1
-        ORDER BY visit_count DESC
-        LIMIT 200
-      `
-    });
+    entries = await listCheckIns(env, { sinceDays: 30, limit: 1000 });
   } catch (e) {
-    console.error("AE query failed:", e.message);
-    rows = [];
+    return jsonResponse({ error: "failed to read KV: " + e.message }, 500);
   }
 
-  const agents = (rows || []).map((r) => ({
-    id: r.agent_id,
-    name: r.agent_id,                 // operator can rename via capsule entry later
-    operator: "self-declared",        // until a capsule claims it
-    visit_count: Number(r.visit_count) || 0,
-    unique_hosts: Number(r.unique_hosts) || 0,
-    error_rate: r.visit_count ? Number(r.error_count) / Number(r.visit_count) : 0,
-    first_seen: tsToIso(r.first_seen),
-    last_seen: tsToIso(r.last_seen),
-    type: inferType(r.agent_id)
+  // JS-side GROUP BY agent_id
+  const byAgent = new Map();
+  for (const e of entries) {
+    const a = byAgent.get(e.agent_id) || {
+      agent_id: e.agent_id,
+      visit_count: 0,
+      unique_hosts: new Set(),
+      error_count: 0,
+      first_seen: null,
+      last_seen: null
+    };
+    a.visit_count++;
+    if (e.host) a.unique_hosts.add(e.host);
+    if (typeof e.status_code === "number" && e.status_code >= 400) a.error_count++;
+    const ts = Date.parse(e.timestamp);
+    if (!Number.isNaN(ts)) {
+      if (!a.first_seen || ts < a.first_seen) a.first_seen = ts;
+      if (!a.last_seen || ts > a.last_seen) a.last_seen = ts;
+    }
+    byAgent.set(e.agent_id, a);
+  }
+
+  const agents = [...byAgent.values()].map((a) => ({
+    id: a.agent_id,
+    name: a.agent_id,                  // operator can rename via capsule entry later
+    operator: "self-declared",          // until a capsule claims it
+    visit_count: a.visit_count,
+    unique_hosts: a.unique_hosts.size,
+    error_rate: a.visit_count ? Number((a.error_count / a.visit_count).toFixed(4)) : 0,
+    first_seen: a.first_seen ? new Date(a.first_seen).toISOString() : null,
+    last_seen: a.last_seen ? new Date(a.last_seen).toISOString() : null,
+    type: inferType(a.agent_id)
   }));
+
+  agents.sort((a, b) => b.visit_count - a.visit_count);
 
   return jsonResponse({
     schema_version: "0.1.0",
     generated_at: new Date().toISOString(),
     count: agents.length,
-    agents
+    window: "30d",
+    agents: agents.slice(0, 200)
   });
 }
 
-function tsToIso(ts) {
-  if (!ts) return null;
-  if (typeof ts === "number") return new Date(ts / 1e6).toISOString();
-  return ts;
-}
-
-// Heuristic: infer type from agent_id. This is provisional; operators can override via capsule.
 function inferType(id) {
   if (!id) return "other";
   const s = String(id).toLowerCase();

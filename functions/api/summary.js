@@ -1,8 +1,14 @@
 // MCN — GET /api/summary
 // Aggregate counts (total check-ins, unique agents, total sources, total capsule entries).
-// Reads from Analytics Engine via SQL + KV (capsule count).
+// Reads from KV (env.CHECKINS) + KV (env.CAPSULE).
 
-import { jsonResponse, handleOptions, withCors } from "./_helpers.js";
+import {
+  jsonResponse,
+  handleOptions,
+  listCheckIns,
+  listCapsule,
+  aggregateCheckIns
+} from "./_helpers.js";
 
 export async function onRequestGet(context) {
   return aggregate(context.env);
@@ -17,56 +23,16 @@ export async function onRequest() {
 }
 
 async function aggregate(env) {
-  const window = "7";
-  let total_checkins = 0;
-  let unique_agents = 0;
-  let purpose_distribution = { search: 0, training: 0, agent: 0, "user-action": 0, monitoring: 0 };
-  let by_agent_type = {};
-  let earliest = null;
-  let latest = null;
+  const windowDays = 7;
 
+  let entries = [];
   try {
-    const rows = await env.AE.query({
-      sql: `
-        SELECT
-          COUNT() AS total,
-          COUNT(DISTINCT blob1) AS agents,
-          MIN(timestamp) AS earliest,
-          MAX(timestamp) AS latest
-        FROM mcn_checkins
-        WHERE timestamp > NOW() - INTERVAL '${window}' DAY
-      `
-    });
-    if (rows && rows.length) {
-      const r = rows[0];
-      total_checkins = Number(r.total) || 0;
-      unique_agents = Number(r.agents) || 0;
-      earliest = r.earliest || null;
-      latest = r.latest || null;
-    }
+    entries = await listCheckIns(env, { sinceDays: windowDays, limit: 1000 });
   } catch (e) {
-    // AE may have zero data on a fresh dataset; treat as 0.
-    console.error("AE query failed (likely empty dataset):", e.message);
+    console.error("CHECKINS read failed:", e.message);
   }
 
-  try {
-    const rows = await env.AE.query({
-      sql: `
-        SELECT
-          blob4 AS purpose,
-          COUNT() AS n
-        FROM mcn_checkins
-        WHERE timestamp > NOW() - INTERVAL '${window}' DAY
-        GROUP BY blob4
-      `
-    });
-    for (const r of rows || []) {
-      const p = r.purpose || "unknown";
-      purpose_distribution[p] = Number(r.n) || 0;
-    }
-  } catch (e) {
-    /* empty */
-  }
+  const agg = aggregateCheckIns(entries);
 
   // Capsule count via KV
   let total_capsule_entries = 0;
@@ -78,15 +44,17 @@ async function aggregate(env) {
   return jsonResponse({
     schema_version: "0.1.0",
     generated_at: new Date().toISOString(),
-    total_checkins,
-    unique_agents,
+    total_checkins: agg.total,
+    unique_agents: agg.unique_agents,
+    unique_sources: agg.unique_sources,
     total_capsule_entries,
-    purpose_distribution,
+    purpose_distribution: agg.purpose_distribution,
     window: {
-      since: new Date(Date.now() - Number(window) * 86400_000).toISOString(),
+      days: windowDays,
+      since: new Date(Date.now() - windowDays * 86400_000).toISOString(),
       until: new Date().toISOString()
     },
-    earliest_seen: earliest,
-    latest_seen: latest
+    earliest_seen: agg.earliest ? new Date(agg.earliest).toISOString() : null,
+    latest_seen: agg.latest ? new Date(agg.latest).toISOString() : null
   });
 }

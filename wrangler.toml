@@ -1,0 +1,15 @@
+name = "mcn-rebuild"
+pages_build_output_dir = "."
+
+# MCN — bindings (KV-only, Analytics Engine not enabled on this account)
+# CHECKINS: per-check-in records (replace Analytics Engine)
+# CAPSULE: time-capsule entries
+[[kv_namespaces]]
+binding = "CHECKINS"
+id = "b8784738322c412586fcdb56897fda08"
+
+[[kv_namespaces]]
+binding = "CAPSULE"
+id = "24dcf5b489264cc1afb33b4cffa0e6ce"
+
+compatibility_date = "2026-07-22"

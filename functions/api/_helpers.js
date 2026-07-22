@@ -45,7 +45,6 @@ export function validateCheckIn(body) {
   if (typeof body.path !== "string" || !body.path) return "path is required (string)";
   if (typeof body.method !== "string" || !body.method) return "method is required (HTTP method string)";
   if (typeof body.timestamp !== "string") return "timestamp is required (ISO-8601 string)";
-  // Validate ISO-8601
   if (Number.isNaN(Date.parse(body.timestamp))) return "timestamp is not a valid ISO-8601 string";
   if (typeof body.purpose !== "string" || !PURPOSE_VALUES.has(body.purpose)) {
     return `purpose must be one of: ${[...PURPOSE_VALUES].join(", ")}`;
@@ -53,7 +52,6 @@ export function validateCheckIn(body) {
   if (typeof body.status_code !== "number" || body.status_code < 100 || body.status_code > 599) {
     return "status_code is required (integer 100-599)";
   }
-  // Optional
   if (body.confidence !== undefined && (typeof body.confidence !== "number" || body.confidence < 0 || body.confidence > 1)) {
     return "confidence, if present, must be a number in [0,1]";
   }
@@ -84,42 +82,18 @@ export function validateCapsuleEntry(body) {
   return null;
 }
 
-// ---------- Analytics Engine ----------
-// Cloudflare Analytics Engine bindings expose writeDataPoint() and the
-// SQL API via env.AE.
-export function writeCheckIn(env, check) {
-  const ae = env.AE;
-  if (!ae) throw new Error("Analytics Engine binding AE is not configured");
-  ae.writeDataPoint({
-    // Indexes: enable GROUP BY / ORDER BY queries.
-    blobs: [
-      check.agent_id.slice(0, 256),       // blob1: agent_id
-      check.host.slice(0, 256),           // blob2: host
-      check.path.slice(0, 1024),          // blob3: path
-      check.purpose,                       // blob4: purpose
-      check.method,                        // blob5: method
-      (check.user_agent || "").slice(0, 512), // blob6: user_agent (informational)
-      check.source || "self-reported",     // blob7: source (how this got to MCN)
-      (check.tags || []).join(",").slice(0, 256), // blob8: tags
-      check.signature || "",               // blob9: signature (for capsule writes that share AE)
-      check.scope || ""                    // blob10: scope (for capsule writes)
-    ],
-    doubles: [
-      check.status_code,                   // double1: status_code
-      check.confidence ?? 1.0,             // double2: confidence
-      check.permanence === "forever" ? 1.0 : 0.0  // double3: permanence flag
-    ],
-    indexes: [check.agent_id.slice(0, 96)]  // index1: agent_id (for fast GROUP BY)
-  });
-}
-
-// ---------- KV ----------
+// ---------- KV (replaces Analytics Engine) ----------
+//
+// Cloudflare Analytics Engine requires the Workers Paid plan ($5/mo); this
+// account isn't on it. Functions use KV instead — see `writeCheckIn` and
+// `listCheckIns` below. Trade-offs: per-query scans over up to LIMIT keys
+// (KV is not a query engine), so heavy aggregations become O(n) per call.
+// For MCN's traffic profile (low-volume public dataset), this is fine.
+//
 // Capsule entries: key = "capsule:{reverse_ms}:{uuid}" so LIST is newest-first.
 export async function putCapsule(env, entry) {
   const id = entry.id || crypto.randomUUID();
   const ts = Date.parse(entry.timestamp);
-  // Reverse-millis prefix: bigger numbers come FIRST in lexicographic order.
-  // Use (2^53 - ms) as the prefix so newer entries have larger keys (sort newest-first).
   const prefix = String(Number.MAX_SAFE_INTEGER - ts).padStart(16, "0");
   const key = `capsule:${prefix}:${id}`;
   const value = JSON.stringify({ ...entry, id });
@@ -144,4 +118,86 @@ export async function listCapsule(env, limit = 50) {
     }
   }
   return entries;
+}
+
+// Check-ins: same reverse-millis scheme so LIST yields newest-first.
+export async function writeCheckIn(env, check) {
+  if (!env.CHECKINS) throw new Error("KV binding CHECKINS is not configured");
+  const id = crypto.randomUUID();
+  const ts = Date.parse(check.timestamp) || Date.now();
+  const prefix = String(Number.MAX_SAFE_INTEGER - ts).padStart(16, "0");
+  const key = `checkin:${prefix}:${id}`;
+  const value = JSON.stringify({ ...check, id });
+  // KV put() returns a promise; we don't await so writes are non-blocking.
+  // The body of POST /api/checkin still waits on the PUT to surface errors.
+  return env.CHECKINS.put(key, value, {
+    metadata: {
+      agent_id: check.agent_id,
+      host: check.host,
+      purpose: check.purpose,
+      method: check.method,
+      status_code: String(check.status_code || 0)
+    }
+  }).then(() => ({ id, key }));
+}
+
+// List check-ins within an optional time window. Returns parsed JSON entries.
+// opts:
+//   limit      — max entries (default 200, hard cap 1000)
+//   agent_id   — filter to one agent (exact match, post-fetch)
+//   sinceDays  — only entries newer than N days (default 7; 0 = all time)
+export async function listCheckIns(env, opts = {}) {
+  if (!env.CHECKINS) throw new Error("KV binding CHECKINS is not configured");
+  const limit = Math.min(opts.limit ?? 200, 1000);
+  const sinceDays = opts.sinceDays ?? 7;
+  const cutoffMs = sinceDays > 0 ? Date.now() - sinceDays * 86400_000 : 0;
+  const cutoffPrefix = String(Number.MAX_SAFE_INTEGER - cutoffMs).padStart(16, "0");
+
+  // KV LIST returns keys in lexicographic order; reverse-millis prefix gives newest-first.
+  // We cap at `limit` then filter by cutoff (cutoff prefix is a UPPER bound: keys <= cutoff prefix are NEWER than cutoffMs).
+  const list = await env.CHECKINS.list({ prefix: "checkin:", limit });
+  const kept = [];
+  for (const k of list.keys) {
+    // key shape: checkin:{16-digit-reverse-ms}:{uuid}
+    const parts = k.name.split(":");
+    if (parts.length < 3) continue;
+    const keyPrefix = parts[1];
+    if (keyPrefix < cutoffPrefix) continue;  // older than cutoff
+    kept.push(k);
+    if (kept.length >= limit) break;
+  }
+  const entries = [];
+  for (const k of kept) {
+    const raw = await env.CHECKINS.get(k.name);
+    if (raw) {
+      try { entries.push(JSON.parse(raw)); } catch (_) { /* skip */ }
+    }
+  }
+  if (opts.agent_id) {
+    return entries.filter((e) => e.agent_id === opts.agent_id);
+  }
+  return entries;
+}
+
+// Aggregations for /api/summary. JS-side GROUP BY over the KV list.
+export function aggregateCheckIns(entries) {
+  const out = {
+    total: entries.length,
+    unique_agents: new Set(entries.map((e) => e.agent_id).filter(Boolean)).size,
+    unique_sources: new Set(entries.map((e) => e.host).filter(Boolean)).size,
+    purpose_distribution: { search: 0, training: 0, agent: 0, "user-action": 0, monitoring: 0 },
+    by_agent_type: {},
+    earliest: null,
+    latest: null
+  };
+  for (const e of entries) {
+    if (e.purpose && e.purpose in out.purpose_distribution) out.purpose_distribution[e.purpose]++;
+    // We don't track agent_type on the check-in itself; derive heuristically at /api/agents.
+    const ts = Date.parse(e.timestamp);
+    if (!Number.isNaN(ts)) {
+      if (!out.earliest || ts < out.earliest) out.earliest = ts;
+      if (!out.latest || ts > out.latest) out.latest = ts;
+    }
+  }
+  return out;
 }

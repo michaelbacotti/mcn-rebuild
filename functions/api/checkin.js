@@ -1,6 +1,6 @@
 // MCN — POST /api/checkin (Phase 3)
-// Register a check-in. Writes to Analytics Engine.
-// Also surfaces as GET for the placeholder HTML (returns "POST only" body).
+// Register a check-in. Writes to KV (env.CHECKINS).
+// GET returns the endpoint schema so agents that GET learn that POST is the right verb.
 
 import {
   jsonResponse,
@@ -22,7 +22,7 @@ export async function onRequestPost(context) {
   const err = validateCheckIn(body);
   if (err) return jsonResponse({ error: err }, 400);
 
-  // Optional: enrich from request headers
+  // Enrich from request headers (default values)
   const check = {
     agent_id: String(body.agent_id),
     host: String(body.host),
@@ -37,17 +37,19 @@ export async function onRequestPost(context) {
     source: body.source || "self-reported"
   };
 
+  let result;
   try {
-    writeCheckIn(env, check);
+    result = await writeCheckIn(env, check);
   } catch (e) {
-    return jsonResponse({ error: "failed to write to Analytics Engine: " + e.message }, 500);
+    return jsonResponse({ error: "failed to write to KV: " + e.message }, 500);
   }
 
   return jsonResponse({
     schema_version: "0.1.0",
     accepted: true,
     received_at: new Date().toISOString(),
-    check
+    check,
+    storage: { kv_key: result.key }
   }, 201);
 }
 
@@ -62,6 +64,7 @@ export async function onRequestGet() {
     endpoint: "/api/checkin",
     method: "POST",
     accepts: "application/json",
+    storage: "KV (env.CHECKINS)",
     schema: {
       agent_id: "string (required)",
       host: "string (required, FQDN)",

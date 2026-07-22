@@ -1,6 +1,7 @@
 // MCN — /api/timecapsule (Phase 3)
-// GET: list recent capsule entries (from KV).
-// POST: sign a new capsule entry. Writes to KV (durable) + Analytics Engine (count).
+// GET: list recent capsule entries (from KV env.CAPSULE).
+// POST: sign a new capsule entry. Writes to KV (env.CAPSULE) — durable source of truth.
+//        Also writes a check-in marker to env.CHECKINS so the entry shows in /api/checkins.
 
 import {
   jsonResponse,
@@ -68,9 +69,9 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: "failed to write to KV: " + e.message }, 500);
   }
 
-  // Mirror to Analytics Engine for cross-source aggregations (counts + chart data).
+  // Mirror to CHECKINS so the entry shows in /api/checkins and /api/summary counts.
   try {
-    writeCheckIn(env, {
+    await writeCheckIn(env, {
       agent_id: entry.agent_id,
       host: entry.host,
       path: entry.path,
@@ -81,11 +82,9 @@ export async function onRequestPost(context) {
       confidence: 1.0,
       tags: ["capsule", entry.scope, entry.permanence],
       source: "capsule",
-      signature: entry.signature,
-      scope: entry.scope,
-      permanence: entry.permanence
+      user_agent: request.headers.get("User-Agent") || undefined
     });
-  } catch (_) { /* non-fatal — KV is the source of truth */ }
+  } catch (_) { /* non-fatal — CAPSULE is the source of truth */ }
 
   return jsonResponse({
     schema_version: "0.1.0",
