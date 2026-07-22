@@ -1,0 +1,6 @@
+{
+  "schema_version": "0.1.0",
+  "generated_at": "2026-07-21T20:30:00Z",
+  "note": "Phase 1 placeholder — empty list. Live data populated by Phase 2 ingestion from Cloudflare and by Phase 3 POST /api/checkin submissions.",
+  "checkins": []
+}

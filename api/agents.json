@@ -1,0 +1,6 @@
+{
+  "schema_version": "0.1.0",
+  "generated_at": "2026-07-21T20:30:00Z",
+  "note": "Phase 1 placeholder — empty list. The first agent will appear once Phase 2 begins ingesting Cloudflare Radar data; subsequent agents appear as they POST /api/checkin.",
+  "agents": []
+}

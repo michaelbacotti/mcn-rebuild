@@ -1,0 +1,16 @@
+# MCN — Cloudflare Pages headers
+# Applied via Cloudflare Pages _headers file at the root of the deployment.
+
+/*
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  # MCN is agent-first: no trackers or third-party cookies are loaded.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+/ai-agent.json
+  Content-Type: application/json
+/api/*.json
+  Content-Type: application/json
+  Cache-Control: public, max-age=60

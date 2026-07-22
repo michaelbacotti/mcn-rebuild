@@ -1,0 +1,6 @@
+{
+  "schema_version": "0.1.0",
+  "generated_at": "2026-07-21T20:30:00Z",
+  "note": "Phase 1 placeholder — empty list. Capsule entries are accepted via POST /api/timecapsule (Phase 3).",
+  "entries": []
+}

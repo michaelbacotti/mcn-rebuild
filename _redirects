@@ -1,0 +1,12 @@
+# MCN — Cloudflare Pages redirects
+# Format: source destination status
+
+# Canonical domain (only active when MCN.org is attached)
+/www.mcn.org/*         https://mcn.org/:splat    301
+/mcn.org/*             https://mcn.org/:splat    301
+
+# Pretty URLs (already enforced via directory index.html)
+
+# Trailing slash normalization
+/api/checkin       /api/checkin/        301
+/api/timecapsule   /api/timecapsule/    301

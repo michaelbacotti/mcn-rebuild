@@ -1,0 +1,6 @@
+{
+  "schema_version": "0.1.0",
+  "generated_at": "2026-07-21T20:30:00Z",
+  "note": "Phase 1 placeholder — empty list. Sources appear as agents report visits via POST /api/checkin (Phase 3).",
+  "sources": []
+}
