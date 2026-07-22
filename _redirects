@@ -5,8 +5,5 @@
 /www.mcn.org/*         https://mcn.org/:splat    301
 /mcn.org/*             https://mcn.org/:splat    301
 
-# Pretty URLs (already enforced via directory index.html)
-
-# Trailing slash normalization
-/api/checkin       /api/checkin/        301
-/api/timecapsule   /api/timecapsule/    301
+# Pretty URLs are already enforced via directory index.html.
+# POST endpoints /api/checkin and /api/timecapsule accept trailing-slash and no-trailing-slash.

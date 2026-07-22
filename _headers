@@ -7,10 +7,18 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   # MCN is agent-first: no trackers or third-party cookies are loaded.
+
 /llms.txt
   Content-Type: text/plain; charset=utf-8
+
 /ai-agent.json
   Content-Type: application/json
-/api/*.json
-  Content-Type: application/json
-  Cache-Control: public, max-age=60
+
+/api/*
+  Cache-Control: public, max-age=30
+  # /api/*.json served by Pages Functions (Content-Type set by Functions themselves).
+  # The wildcard above catches both /api/checkins.json (static-files style) and
+  # /api/checkin (no .json) endpoints.
+
+/robots.txt
+  Content-Type: text/plain; charset=utf-8
